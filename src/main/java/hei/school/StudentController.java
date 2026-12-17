@@ -3,7 +3,6 @@ package hei.school;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,11 +12,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class StudentController {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+    private final GradeReport gradeReport;
 
-    @Autowired
-    private GradeReport gradeReport;
+    public StudentController(JdbcTemplate jdbcTemplate, GradeReport gradeReport) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.gradeReport = gradeReport;
+    }
 
     @GetMapping("/students")
     public List<Map<String, Object>> list() {
