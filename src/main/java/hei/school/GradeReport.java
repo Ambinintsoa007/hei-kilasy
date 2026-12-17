@@ -2,7 +2,6 @@ package hei.school;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,18 +10,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import hei.school.domain.GradeRules;
+import hei.school.domain.SubmissionWindow;
+import hei.school.infrastructure.JdbcExerciseRepository;
+
 /**
- * Grade transcript of a student.
+ * Relevé de notes d'un étudiant.
  */
 @Component
 public class GradeReport {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+
+    public GradeReport(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     public Map<String, Object> build(long studentId) {
         List<Map<String, Object>> students = jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId);
@@ -43,15 +48,15 @@ public class GradeReport {
         int graded = 0;
         for (Map<String, Object> row : rows) {
             Map<String, Object> line = new LinkedHashMap<>();
-            LocalDate deadline = row.get("deadline") == null ? null : ((Date) row.get("deadline")).toLocalDate();
+            SubmissionWindow window = JdbcExerciseRepository.windowOf(row);
             line.put("exercise", row.get("title"));
-            line.put("deadline", deadline);
-            if (row.get("duration_minutes") != null) {
-                line.put("durationMinutes", row.get("duration_minutes"));
+            line.put("deadline", window.deadline());
+            if (window.isTimed()) {
+                line.put("durationMinutes", window.durationMinutes());
             }
 
             if (row.get("submission_id") == null) {
-                if (deadline != null && deadline.isBefore(LocalDate.now())) {
+                if (window.hasDeadline() && window.deadline().isBefore(LocalDate.now())) {
                     line.put("status", "NON RENDU");
                 } else {
                     line.put("status", "À RENDRE");
@@ -60,8 +65,8 @@ public class GradeReport {
             } else {
                 LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
                 line.put("submittedAt", submittedAt);
-                line.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
-                if (row.get("duration_minutes") != null && row.get("started_at") != null) {
+                line.put("late", window.isLate(submittedAt));
+                if (window.isTimed() && row.get("started_at") != null) {
                     LocalDateTime startedAt = ((Timestamp) row.get("started_at")).toLocalDateTime();
                     line.put("timeUsedMinutes", java.time.Duration.between(startedAt, submittedAt).toMinutes());
                 }
@@ -71,12 +76,7 @@ public class GradeReport {
                 } else {
                     BigDecimal raw = (BigDecimal) row.get("raw_points");
                     BigDecimal max = (BigDecimal) row.get("max_points");
-                    long minutesLate = deadline == null ? 0
-                            : java.time.Duration.between(deadline.plusDays(1).atStartOfDay(), submittedAt).toMinutes();
-                    long daysLate = minutesLate <= 0 ? 0 : (minutesLate + 1439) / 1440;
-                    BigDecimal penalty = BigDecimal.valueOf(Math.min(daysLate, 5)).multiply(new BigDecimal("0.1"));
-                    BigDecimal grade = raw.multiply(new BigDecimal("20")).divide(max, 1, RoundingMode.HALF_UP)
-                            .multiply(BigDecimal.ONE.subtract(penalty)).setScale(1, RoundingMode.HALF_UP);
+                    BigDecimal grade = GradeRules.penalizedGrade(raw, max, window, submittedAt);
                     line.put("status", "CORRIGÉ");
                     line.put("grade", grade);
                     line.put("feedback", row.get("feedback"));
